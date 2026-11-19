@@ -14,6 +14,7 @@ python3 -m ensembl_adapter.build \
   --capabilities capabilities.json \
   --db data/index/ensembl_chr20_r116.sqlite \
   --stats data/index/build_stats.json
+python3 build_sim.py
 python3 prototype_4dnk.py
 python3 verify.py
 python3 acceptance_m1.py

@@ -26,6 +26,13 @@ from .crosswalk import Crosswalk
 from .fasta import load_genome
 from .sequence import reverse_complement, splice, translate
 
+SIMILARITY_RELATIONS = (
+    "sim_representation", "sim_function", "sim_sequence",
+    "isoform_shared_exon", "shared_ccds", "genomic_overlap", "shared_pathway",
+)
+SIMILARITY_SCORED = frozenset(
+    ("sim_representation", "sim_function", "sim_sequence"))
+
 UNIPROT_RE = re.compile(r"^(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})$")
 PDB_RE = re.compile(r"^[0-9][A-Za-z0-9]{3}$")
 STABLE_RE = re.compile(r"^(ENSG|ENST|ENSE|ENSP)([0-9]{6,})(?:\.([0-9]+))?$")
@@ -75,6 +82,8 @@ class EnsemblAdapter:
         self._capabilities: Optional[Dict[str, object]] = None
         self._crosswalk_path = crosswalk_path or self._locate_crosswalk()
         self._crosswalk: Optional[Crosswalk] = None
+        self._sim_path = self._locate_sim()
+        self._sim: Optional[sqlite3.Connection] = None
 
     # ------------------------------------------------------------------
     # Low-level helpers
@@ -107,6 +116,101 @@ class EnsemblAdapter:
             if os.path.exists(candidate):
                 return candidate
         return None
+
+    def _locate_sim(self) -> Optional[str]:
+        db_dir = os.path.dirname(os.path.abspath(self.db_path))
+        root = os.path.dirname(os.path.dirname(os.path.abspath(self.db_path)))
+        candidates = [
+            os.path.join(db_dir, "sim.sqlite"),
+            os.path.join(root, "focus", "sim.sqlite"),
+            os.path.join(root, "data", "index", "sim.sqlite"),
+        ]
+        for candidate in candidates:
+            if os.path.exists(candidate):
+                return candidate
+        return None
+
+    @property
+    def sim(self) -> Optional[sqlite3.Connection]:
+        """Similarity side index; ``None`` when it was never built."""
+        if self._sim is None and self._sim_path:
+            uri = "file:" + os.path.abspath(self._sim_path) + "?mode=ro"
+            conn = sqlite3.connect(uri, uri=True)
+            conn.row_factory = sqlite3.Row
+            self._sim = conn
+        return self._sim
+
+    def sim_meta(self) -> Dict[str, object]:
+        """What the similarity side index says about itself."""
+        if self.sim is None:
+            return {"available": False, "relations": [], "edges": 0}
+        meta = {row["key"]: row["value"] for row in self.sim.execute("SELECT key,value FROM meta")}
+        return {
+            "available": True,
+            "path": os.path.basename(self._sim_path or ""),
+            "build_id": meta.get("build_id"),
+            "built_at": meta.get("built_at"),
+            "edges": int(meta.get("edges") or 0),
+            "k": int(meta.get("k") or 0),
+            "relations": json.loads(meta.get("relations") or "{}"),
+            "methods": {
+                "sim_representation": "kmer3-cosine",
+                "sim_function": "tfidf-genedesc",
+                "sim_sequence": "kmer4-jaccard",
+                "isoform_shared_exon": "shared-exon-record",
+                "shared_ccds": "shared-ccds-id",
+                "genomic_overlap": "interval-overlap",
+                "shared_pathway": "shared-pathway-id",
+            },
+        }
+
+    def similar(self, node_id: str, relations: Optional[Sequence[str]] = None,
+                k: int = 10) -> List[Dict[str, object]]:
+        """Neighbours reached through a similarity edge, scored, best first."""
+        node = self.get(node_id)
+        if not node:
+            return []
+        source = node["stable_id"]
+        wanted = [relations] if isinstance(relations, str) else list(relations or SIMILARITY_RELATIONS)
+        wanted = [rel for rel in wanted if rel in SIMILARITY_RELATIONS]
+        if not wanted or self.sim is None:
+            return []
+        marks = ",".join("?" for _ in wanted)
+        rows = self.sim.execute(
+            "SELECT src, dst, relation, score, method, params FROM sim"
+            f" WHERE src=? AND relation IN ({marks})"
+            " ORDER BY relation, score DESC, dst LIMIT ?",
+            (source, *wanted, k),
+        ).fetchall()
+        items: List[Dict[str, object]] = []
+        for row in rows:
+            other = self.get(f"Ensembl:{row['dst']}")
+            if not other:
+                continue
+            params = self._json(row["params"])
+            items.append({
+                "node": other,
+                "edge": {
+                    "from": f"Ensembl:{row['src']}",
+                    "relation": row["relation"],
+                    "to": f"Ensembl:{row['dst']}",
+                    "rank": 0,
+                    "score": row["score"],
+                    "method": row["method"],
+                    **({"params": params} if params else {}),
+                },
+                "source": {
+                    "database": "Ensembl",
+                    "record_id": row["src"],
+                    "release": self.meta().get("release"),
+                    "field": f"derived: {row['method']}",
+                    "locator": f"{os.path.basename(self._sim_path)}:{row['relation']}",
+                },
+                "direction": "out",
+                "score": row["score"],
+                "similarity_kind": row["relation"],
+            })
+        return items
 
     @property
     def crosswalk(self) -> Crosswalk:
@@ -357,8 +461,19 @@ class EnsemblAdapter:
         else:
             where.append("(e.src=? OR e.dst=?)")
             params.extend([nid, nid])
+        sim_items: List[Dict[str, object]] = []
         if relations:
             rels = [relations] if isinstance(relations, str) else list(relations)
+            graph_rels = [rel for rel in rels if rel not in SIMILARITY_RELATIONS]
+            sim_rels = [rel for rel in rels if rel in SIMILARITY_RELATIONS]
+            if sim_rels:
+                # similarity edges live in the derived side index, not in the
+                # source-asserted edge table
+                sim_items = self.similar(node_id, sim_rels, limit or 10)
+            if not graph_rels:
+                return {"items": sim_items, "status": "ok" if sim_items else "not_found",
+                        "total": len(sim_items), "truncated": False, "limit": limit}
+            rels = graph_rels
             where.append("e.relation IN (" + ",".join("?" for _ in rels) + ")")
             params.extend(rels)
 
@@ -379,6 +494,7 @@ class EnsemblAdapter:
                 "source": self._edge_source(r),
                 "direction": "out" if is_out else "in",
             })
+        items.extend(sim_items)
         items.sort(key=lambda item: (item["edge"]["relation"], item["node"]["id"]))
         total = len(items)
         if limit is not None:

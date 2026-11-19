@@ -27,7 +27,7 @@ import time
 from typing import Any, Dict, List, Optional, Sequence
 
 from . import trace
-from .adapter import TYPE_PRIORITY
+from .adapter import SIMILARITY_RELATIONS, TYPE_PRIORITY
 
 CONTRACT_VERSION = "m1.1"
 
@@ -345,6 +345,10 @@ def capabilities(adapter) -> Dict[str, Any]:
         "assembly": meta.get("assembly"),
         "region": meta.get("chromosome"),
     }
+    relations = list(declaration.get("relations", []))
+    similarity = adapter.sim_meta()
+    if similarity.get("available"):
+        relations += [rel for rel in SIMILARITY_RELATIONS if rel not in relations]
     return {
         "ok": True,
         "status": "ok",
@@ -357,7 +361,12 @@ def capabilities(adapter) -> Dict[str, Any]:
         "schema_version": meta.get("schema_version"),
         "scope": declaration.get("scope"),
         "node_types": declaration.get("node_types", []),
-        "relations": declaration.get("relations", []),
+        "relations": relations,
+        "edge_types": {
+            "asserted": [rel for rel in relations if rel not in SIMILARITY_RELATIONS],
+            "similarity": [rel for rel in relations if rel in SIMILARITY_RELATIONS],
+        },
+        "similarity": similarity,
         "fields": declaration.get("fields", []),
         "region_types": declaration.get("region_types", []),
         "limitations": declaration.get("limitations", []),
@@ -369,7 +378,7 @@ def capabilities(adapter) -> Dict[str, Any]:
         "fact_attributes": sorted(FACT_ATTRIBUTES),
         "dataset_count": len(prov.sources) + 1,
         "trace": {"enabled": trace.enabled(), "env": "ENSEMBL_TRACE"},
-        "evidence_types": ["computational", "inferred"],
+        "evidence_types": ["experimental", "computational", "inferred"],
         "null_semantics": {
             "not_found": "the query ran and nothing in this slice matched",
             "not_reported": "the entity exists but the source asserts no such value",
