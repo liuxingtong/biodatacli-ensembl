@@ -646,6 +646,72 @@ class EnsemblAdapter:
         ).fetchall()
         return [self._row_to_node(r) for r in rows]
 
+    def gene_chain(self, gene_id: str, limit: int = 400) -> List[Dict[str, object]]:
+        """One typed walk ``gene -> transcript -> translation``.
+
+        The graph already stores ``has_transcript`` and ``has_translation``;
+        this returns the whole join in a single statement so a gene answer can
+        carry its transcript and protein layer without N+1 lookups.  Every row
+        keeps the transcript/protein locator so derived facts stay traceable.
+        """
+        gene_id = self._gene_id(gene_id)
+        rows = self.conn.execute(
+            "SELECT t.stable_id AS transcript, t.version AS tx_version,"
+            "       t.biotype AS tx_biotype, t.source_locator AS tx_locator,"
+            "       p.stable_id AS protein, p.version AS protein_version,"
+            "       p.length AS protein_length, p.source_locator AS protein_locator,"
+            "       COALESCE(ts.cds_length, 0) AS cds_length,"
+            "       ts.validation AS validation"
+            " FROM node g"
+            " JOIN edge e1 ON e1.src=g.node_id AND e1.relation='has_transcript'"
+            " JOIN node t ON t.node_id=e1.dst"
+            " LEFT JOIN edge e2 ON e2.src=t.node_id AND e2.relation='has_translation'"
+            " LEFT JOIN node p ON p.node_id=e2.dst"
+            " LEFT JOIN transcript_stats ts ON ts.transcript_id=t.stable_id"
+            " WHERE g.stable_id=? AND g.kind='gene'"
+            " ORDER BY t.stable_id, p.stable_id LIMIT ?",
+            (gene_id, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def protein_xrefs(self, protein_ids: Sequence[str], limit: int = 200) -> List[Dict[str, object]]:
+        """Cross-reference edges attached to translation or transcript nodes.
+
+        UniProt/PDB hang off ``translation`` records and CCDS hangs off
+        ``transcript`` records, so both layers have to be walked for a gene
+        answer to carry its complete set of external keys.
+        """
+        ids = [self._stable_id(value) for value in protein_ids if value]
+        if not ids:
+            return []
+        marks = ",".join("?" for _ in ids)
+        rows = self.conn.execute(
+            "SELECT s.stable_id AS protein, d.global_id AS accession,"
+            "       e.relation, e.source_field, e.source_locator, e.source_db, e.source_version"
+            " FROM edge e JOIN node s ON s.node_id=e.src JOIN node d ON d.node_id=e.dst"
+            f" WHERE s.stable_id IN ({marks}) AND s.kind IN ('translation','transcript')"
+            "   AND e.relation IN ('uniprot_xref','pdb_xref','ccds_xref')"
+            " ORDER BY s.stable_id, e.relation, d.global_id LIMIT ?",
+            (*ids, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def entity_annotations(self, entity_id: str, relations: Sequence[str] = (
+            "gene_go", "gene_reactome", "gene_kegg_pathway", "gene_ec")) -> List[Dict[str, object]]:
+        """Key-aligned annotations (GO / pathway / EC) for one entity."""
+        if not self.crosswalk.available:
+            return []
+        anchors = {self._stable_id(entity_id), str(entity_id)}
+        out: List[Dict[str, object]] = []
+        for anchor in sorted(anchors):
+            for hit in self.crosswalk.lookup("Ensembl", anchor):
+                if hit["relation"] not in relations:
+                    continue
+                if hit["other"]["namespace"] == "Ensembl":
+                    continue
+                out.append(hit)
+        return out
+
     def canonical_transcript(self, gene_id: str) -> Optional[Dict[str, object]]:
         for tx in self.gene_transcripts(gene_id):
             if "Ensembl_canonical" in (tx["attributes"].get("tags") or []):

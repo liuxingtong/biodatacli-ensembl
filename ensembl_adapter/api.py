@@ -53,6 +53,9 @@ FIELD_TO_SOURCE = {
 VERSIONED_STABLE_RE = re.compile(r"(?:Ensembl:)?ENS[A-Z]+\d+\.(\d+)")
 
 MAX_XREF_FACTS = 100
+MAX_TRANSLATION_FACTS = 200
+MAX_PROTEIN_XREF_FACTS = 500
+MAX_ANNOTATION_FACTS = 60
 MAX_CROSSWALK = 20
 MAX_CANDIDATES = 50
 
@@ -506,13 +509,130 @@ def get_records(adapter, ids: Sequence[str], fields: Optional[Sequence[str]] = N
         record.update(envelope(record))
         if record.get("status") != "ok":
             continue
-        produced, cut = _record_facts(record, meta, prov, region)
+        produced, cut = _record_facts(adapter, record, meta, prov, region)
         facts.extend(produced)
         facts_truncated = facts_truncated or cut
     return {**envelope(result), "facts": facts, "facts_truncated": facts_truncated}
 
 
-def _record_facts(record: Dict[str, Any], meta: Dict[str, str], prov: Provenance,
+def _grade_for_accession(accession: str) -> str:
+    """PDB entries are experimentally determined; everything else is annotation."""
+    return "experimental" if str(accession).upper().startswith("PDB:") else "computational"
+
+
+def _crosswalk_source(record: Dict[str, Any], hit: Dict[str, Any],
+                      meta: Dict[str, str], prov: "Provenance") -> Dict[str, Any]:
+    evidence = hit.get("evidence") or {}
+    stamp = prov.get(evidence.get("file") or "")
+    row = evidence.get("row")
+    locator = f"{evidence.get('file')}:{row}" if row else evidence.get("file")
+    return {
+        "db": "Ensembl",
+        "id": record["node"].get("stable_id"),
+        "version": meta.get("release"),
+        "entity_version": (str(record["node"]["version"])
+                           if record["node"].get("version") is not None else None),
+        "field": evidence.get("field"),
+        "locator": locator,
+        "retrieved_at": stamp.get("retrieved_at") or evidence.get("retrieved_at"),
+        "retrieved_at_status": (stamp.get("retrieved_at_status")
+                                or evidence.get("retrieved_at_status") or "not_reported"),
+        "assembly": meta.get("assembly"),
+        "build_id": meta.get("build_id"),
+    }
+
+
+ANNOTATION_ATTRIBUTE = {
+    "gene_go": "go_term",
+    "gene_reactome": "pathway",
+    "gene_kegg_pathway": "pathway",
+    "gene_ec": "ec_number",
+}
+
+
+def _gene_chain_facts(adapter, record: Dict[str, Any], meta: Dict[str, str],
+                      prov: "Provenance", gff: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Materialise the gene -> transcript -> protein -> annotation layers.
+
+    The index stores these as typed edges; a gene answer that stops at the
+    gene node hides every downstream layer, so the facts below are read by
+    walking the edges instead of by re-querying each child node.  Each fact
+    keeps the file/row it came from and the path that produced it, and says
+    whether it is annotation (``computational``), an experimentally solved
+    structure (``experimental``) or an aggregate the adapter computed
+    (``inferred``).
+    """
+    node = record["node"]
+    gene_id = node.get("stable_id")
+    if not gene_id:
+        return []
+    facts: List[Dict[str, Any]] = []
+    chain = adapter.gene_chain(gene_id)
+    if not chain:
+        return facts
+
+    transcripts = sorted({row["transcript"] for row in chain if row.get("transcript")})
+    proteins = sorted({row["protein"] for row in chain if row.get("protein")})
+    gene_origin = {"file": meta.get("source_gff3"), "record_id": gene_id}
+
+    if transcripts:
+        facts.append(_fact(record, "transcript_count", len(transcripts), value_type="number",
+                           evidence_type="inferred",
+                           source={**gff, "field": "derived: has_transcript"},
+                           scale="transcript", derived_from=[gene_origin]))
+
+    for protein in proteins[:MAX_TRANSLATION_FACTS]:
+        rows = [row for row in chain if row.get("protein") == protein]
+        first = rows[0]
+        locator = first.get("protein_locator") or first.get("tx_locator")
+        transcript = first.get("transcript")
+        derived = [gene_origin, {"file": meta.get("source_gff3"), "record_id": transcript}]
+        facts.append(_fact(
+            record, "translation",
+            {"id": protein, "version": first.get("protein_version")},
+            value_type="object", evidence_type="computational",
+            source={**gff, "field": "GFF3 CDS", "locator": locator},
+            scale="protein", derived_from=derived))
+        length = first.get("protein_length")
+        if length:
+            facts.append(_fact(
+                record, "protein_length", {"protein": protein, "length": int(length)},
+                value_type="object", evidence_type="inferred",
+                source={**gff, "field": "derived: CDS + FASTA", "locator": locator},
+                scale="protein", unit="aa", derived_from=derived))
+
+    for row in adapter.protein_xrefs(proteins + transcripts, limit=MAX_PROTEIN_XREF_FACTS):
+        accession = row.get("accession")
+        if not accession:
+            continue
+        facts.append(_fact(
+            record, "cross_reference",
+            {"accession": accession, "relation": row.get("relation"), "role": None,
+             "via": f"protein:{row.get('protein')}"},
+            value_type="object", evidence_type=_grade_for_accession(accession),
+            source={**gff, "field": row.get("source_field"),
+                    "locator": row.get("source_locator")},
+            scale="protein",
+            derived_from=[gene_origin,
+                          {"file": meta.get("source_gff3"), "record_id": row.get("protein")}]))
+
+    for hit in adapter.entity_annotations(gene_id)[:MAX_ANNOTATION_FACTS]:
+        attribute = ANNOTATION_ATTRIBUTE.get(str(hit.get("relation")))
+        other = hit.get("other") or {}
+        if not attribute or not other.get("id"):
+            continue
+        facts.append(_fact(
+            record, attribute, other["id"], value_type="string",
+            evidence_type="computational",
+            source=_crosswalk_source(record, hit, meta, prov),
+            scale="annotation",
+            derived_from=[gene_origin,
+                          {"file": (hit.get("evidence") or {}).get("file"),
+                           "record_id": other["id"]}]))
+    return facts
+
+
+def _record_facts(adapter, record: Dict[str, Any], meta: Dict[str, str], prov: Provenance,
                   region: Optional[Dict[str, Any]]) -> tuple[List[Dict[str, Any]], bool]:
     node = record["node"]
     kind = node.get("kind")
@@ -568,6 +688,7 @@ def _record_facts(record: Dict[str, Any], meta: Dict[str, str], prov: Provenance
     elif kind == "gene" and node.get("location"):
         facts.append(_fact(record, "gene_location", node["location"], value_type="object",
                            evidence_type="computational", source=gff, scale="gene", unit="bp"))
+        facts.extend(_gene_chain_facts(adapter, record, meta, prov, gff))
 
     xrefs = (record.get("fields") or {}).get("xrefs") or []
     truncated = len(xrefs) > MAX_XREF_FACTS
@@ -583,7 +704,20 @@ def _record_facts(record: Dict[str, Any], meta: Dict[str, str], prov: Provenance
             source=_fact_source(record, prov, key, meta,
                                 field=source.get("field"), locator=source.get("locator")),
             scale=scale))
-    return facts, truncated
+
+    # the same accession can be asserted at gene, transcript and protein
+    # layers; report it once per entity instead of once per layer
+    deduped: List[Dict[str, Any]] = []
+    seen_accessions = set()
+    for fact in facts:
+        if fact["attribute"] == "cross_reference":
+            accession = (fact.get("value") or {}).get("data", {}).get("accession")
+            key = (fact["entity"]["id"], accession)
+            if key in seen_accessions:
+                continue
+            seen_accessions.add(key)
+        deduped.append(fact)
+    return deduped, truncated
 
 
 @_traced("walk")

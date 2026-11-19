@@ -134,14 +134,31 @@ def get_facts(adapter, entity_ids: Sequence[str], fields: Optional[Sequence[str]
     answered = {fact["entity"]["id"] for fact in facts}
     requested = [str(identifier).split(":")[-1] for identifier in entity_ids]
     missing = [identifier for identifier in requested if identifier not in answered]
+
+    # Three states kept apart: the id is unknown; the id exists but this
+    # source never reported the requested layer; the layer is present.
+    # Collapsing the middle case into ``not_found`` makes "this gene has no
+    # structure record" indistinguishable from "this gene does not exist".
+    resolved = [row for row in record.get("records", []) if row.get("status") == "ok"]
+    if facts:
+        null_status = None
+    elif resolved:
+        null_status = "not_reported"
+    else:
+        null_status = record.get("null_status") or "not_found"
+
     return {
         "facts": facts,
+        "null_status": null_status,
+        "status": "ok" if facts else "not_found",
         "coverage": {
             "requested": len(requested),
             "entities_with_facts": len(answered),
             "missing": missing,
+            "resolved": len(resolved),
             "attributes": sorted({fact["attribute"] for fact in facts}),
-            "null_status": record.get("null_status"),
+            "null_status": null_status,
+            "scale": scale,
         },
     }
 
