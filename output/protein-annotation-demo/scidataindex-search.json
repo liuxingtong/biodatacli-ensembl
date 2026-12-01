@@ -1,0 +1,62 @@
+{
+  "ok": true,
+  "query": "寻找用于构建蛋白质局部功能注释训练数据的数据库：包含人工审阅蛋白质序列、锌离子结合残基位置、功能描述和证据来源，优先 UniProtKB Swiss-Prot、InterPro、QuickGO。",
+  "precise": false,
+  "elapsed": 0.26,
+  "results": [
+    {
+      "dataset_id": "interpro-download",
+      "name": "interpro-download",
+      "category": "life_science",
+      "score": 0.76,
+      "description": "该数据集介绍InterPro蛋白家族与结构域数据库及其分析工具，整合13个蛋白质特征签名数据库，覆盖蛋白家族、功能结构域、保守位点及信号肽等注释，可用于大规模序列分类、功能预测和基因组注释。",
+      "skill_url": "",
+      "source_link": "",
+      "download_link": ""
+    },
+    {
+      "dataset_id": "swiss",
+      "name": "UniProtKB/Swiss-Prot",
+      "category": "life_science",
+      "score": 0.744,
+      "description": "UniProtKB/Swiss-Prot是由专家人工审阅和注释的高质量、低冗余蛋白质知识库，涵盖序列、功能、结构域、定位、修饰、变异及相互作用等信息，可用于蛋白质功能解析、序列比对、家族研究和预测工具开发。",
+      "skill_url": "",
+      "source_link": "https://www.uniprot.org/",
+      "download_link": "https://www.ebi.ac.uk/training/online/courses/uniprot-exploring-protein-sequence-and-functional-info/what-is-uniprot/the-uniprot-databases"
+    },
+    {
+      "dataset_id": "uniprot-download-center-uniprotkb-swiss-prot-trembl-uniref",
+      "name": "uniprot-download-center-uniprotkb-swiss-prot-trembl-uniref",
+      "category": "life_science",
+      "score": 0.737,
+      "description": "UniProt是面向生物医学研究的综合蛋白质序列与功能注释资源，整合并标准化多来源数据，覆盖序列存档、人工审校知识库、参考聚类及宏基因组序列，支持检索、比对、注释和蛋白质组学研究。",
+      "skill_url": "",
+      "source_link": "",
+      "download_link": ""
+    },
+    {
+      "dataset_id": "uniprot-release-2026-01-protein-knowledgebase-update",
+      "name": "uniprot-release-2026-01-protein-knowledgebase-update",
+      "category": "life_science",
+      "score": 0.737,
+      "description": "该数据集汇集UniProt蛋白质知识库及其网站、API、版本更新和功能介绍资料，覆盖历年数据库综述、程序化访问、发布记录与新功能信息，可用于了解蛋白质数据资源的发展、检索方式及科研应用价值。",
+      "skill_url": "",
+      "source_link": "",
+      "download_link": ""
+    },
+    {
+      "dataset_id": "uniprot-zhi-shi-ku-yi-shen-yue-tiao-mu-swiss-prot-swiss-prot-uniprot-knowledgebase-reviewed-entries-swiss-prot-2",
+      "name": "UniProt知识库已审阅条目 Swiss-Prot Swiss-Prot (UniProt Knowledgebase Reviewed Entries Swiss-Prot)",
+      "category": "life_science",
+      "score": 0.735,
+      "description": "UniProtKB/Swiss-Prot是由专家人工审阅和注释的高质量、非冗余蛋白质知识库，覆盖不同生物来源的序列、功能、结构及疾病变异等信息，服务于蛋白质功能研究、结构分析、变异研究和计算注释。",
+      "skill_url": "",
+      "source_link": "https://www.uniprot.org/",
+      "download_link": ""
+    }
+  ],
+  "graph": {
+    "nodes": [],
+    "links": []
+  }
+}

@@ -1,0 +1,30 @@
+<title>H200 见缝插针推理使用说明与试跑结果（2026-11-26）</title>
+<p>使用 H 集群空闲 H200 跑 ESMFold2-Fast，作业采用 best-effort 可抢占方式，每卡独立运行并支持断点续跑。最新验证中，FP32 分桶合批的 200 条对照全部通过，正常推理入口另成功写出 8 个 PDB。</p>
+<h1 seq="auto">最新试跑结果</h1>
+<p>2026-11-26，单张 H200（约 140 GiB 显存），torch 2.9.1+cu129、Transformers 5.21.0。样本为原 200 条 FASTA，长度 31–602，推理使用 4 loops、50 diffusion steps、1 diffusion sample。</p>
+<table><tbody><tr><td><p>检查</p></td><td><p>结果</p></td></tr><tr><td><p>FP32 逐条与合批对照</p></td><td><p>200/200 通过，其中 192 条进入多序列批次</p></td></tr><tr><td><p>Cα RMSD 中位数 / 最大值</p></td><td><p>低于 0.001 Å / 0.015 Å</p></td></tr><tr><td><p>pLDDT 最大绝对差</p></td><td><p>0.0036</p></td></tr><tr><td><p>FP32 逐条 / 合批诊断耗时</p></td><td><p>363.9 秒 / 184.0 秒，约 1.98 倍</p></td></tr><tr><td><p>正常入口输出检查</p></td><td><p>8 个非空 PDB，done=8、failed=0</p></td></tr><tr><td><p>本地回归检查</p></td><td><p>9 项通过</p></td></tr></tbody></table>
+<p>判据为对齐后 Cα RMSD ≤1 Å、pLDDT 最大差 ≤0.5，并检查坐标与分数有限。验证时为同一记录配对主干随机初始状态、LM dropout 和扩散噪声。作业 esmfold-fid-fp32full-261126-29145359 最终 Succeeded。</p>
+<p>耗时包含诊断用随机数配对开销。多卡扩展、长期吞吐及 FP32 与 BF16 结构间的逐条等价性尚待验证。</p>
+<h1 seq="auto">批量失败的原因与修复</h1>
+<p>旧验证直接比较不同随机轨迹，还把每残基首原子 N 当成 Cα，因此此前“151/200 条结构错误”的判断依据不足。新版修正了对照方法和 Cα 提取。完整配对后，BF16 合批仍有 16/200 条超过 1 Å；改成确定性 FP32 后，200 条全部通过。结果支持低精度运算敏感性参与了剩余偏差，具体底层算子的贡献仍未逐项量化。</p>
+<p>续跑逻辑也已修正，失败批保留断点并以非零状态退出，抢占后补跑未写完的记录。旧断点首次读取时会回查已有结果，补跑遗漏。</p>
+<h1 seq="auto">怎么运行</h1>
+<p>解压底部代码包，将两个 Python 脚本放在同一目录。在已分配 GPU 的容器内运行，需要完整模型权重、CUDA PyTorch、Transformers 5.21.0 和 accelerate。修改下面三条路径，再执行命令。</p>
+<pre lang="bash"><code>MODEL=/你的模型目录
+INPUT=/你的输入.faa
+RUN=/mnt/shared-storage-user/gaozhangyang/liuxingtong/danbai/esmfold2-h200/my-run
+mkdir -p &quot;$RUN&quot;
+printf &#x27;%s\n&#x27; &quot;$INPUT&quot; &gt; &quot;$RUN/parts.list&quot;
+python3 -u h200_opportunistic.py \
+  --parts-list &quot;$RUN/parts.list&quot; --model-dir &quot;$MODEL&quot; \
+  --out-dir &quot;$RUN/out&quot; --state-dir &quot;$RUN/state&quot; \
+  --fp32 --enable-batch</code></pre>
+<p>输出位于 out/ID前两位/ID.pdb 和同名 JSON。中断后重复执行同一命令即可续跑。FASTA ID 应唯一，默认跳过长度超过 1022 的序列。每张卡分配独立的输入清单和 state 目录；FP32 试跑使用独立输出目录。</p>
+<p>PJLab 项目文件统一放在 /mnt/shared-storage-user/gaozhangyang/liuxingtong 下。提交容器作业时需要挂载对应存储，确认 RUN 为实际可持久保存的目录。旧运行目录的 GPFS 挂载方法见包内 H200_README.md。</p>
+<p>合批必须显式使用 --fp32 --enable-batch。默认入口为 BF16 逐条。排队使用包内现有调度脚本，槽位执行命令按上面的 FP32 命令配置。</p>
+<p>复现 200 条验证可执行下面命令，退出码 0 表示通过，1 表示未通过。</p>
+<pre lang="bash"><code>python3 -u verify_batch_fidelity.py --fa probe200.faa --model-dir "$MODEL" --fp32 --out verify.json</code></pre>
+<h1 seq="auto">来源与代码包</h1>
+<p>依据 danbai 会话“请你读取cdeox的gzy项目下评估 (1)”相关实验记录、当前 README，以及更新至 2026-11-26 的 H200 复测日志整理。集群脚本和原始报告在 /mnt/shared-storage-user/gaozhangyang/liuxingtong/danbai/esmfold2-h200/paired-20261126，原始 JSON 为 results/fp32-bucket.json。</p>
+<p>附件含推理、验证、交互调度和槽位脚本，以及 README、试跑报告与 200 条样本。模型权重和运行依赖需另行准备。</p>
+<source path="@./draft_1e671efe_folder/H200脚本包-20261126.zip" name="H200脚本包-20261126.zip"/>

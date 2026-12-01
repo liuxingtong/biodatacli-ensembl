@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "identity": "user",
+  "data": {
+    "document": {
+      "content": "<fragment mode=\"keyword\" keyword=\"3,913|25.6\"><p id=\"doxcnUHEUPlQw4kuJ8NqXRYv6iz\"><b>实测耗时与吞吐：200 条用时 184.0 秒，平均 0.92 秒/条，约 1.09 条/秒（3,913 条/小时）。</b></p><ul><li id=\"doxcncc40klA3QqI4ft5Wy2LUEe\"><b>同为 FP32 的提速</b>：逐条 363.9 秒 → 批量＋算子优化 184.0 秒，约快 1.98 倍。两组均启用算子优化，这个倍数反映本轮合批收益。</li><li id=\"doxcn3JrYJOQGxIuIjEEs9QVkWg\"><b>10 万条估算</b>：按本轮吞吐直接外推，单张 H200 约 25.6 小时；这是估算，尚未完成 10 万条全量计时。</li><li id=\"doxcnkhgszMuuyhvffYXWxKuBFf\"><b>计时范围</b>：184.0 秒来自 200 条样本的诊断推理，包含随机数配对开销，不含模型加载与 PDB 文件写出。序列长度为 31–602，使用 4 loops、50 diffusion steps、1 diffusion sample。</li><li id=\"doxcn1cjjX3QU1o4BID5wXuBo2k\"><b>使用方式</b>：运行时加 --fp32 --enable-batch。多卡吞吐和长期生产吞吐尚待验证。</li></ul></fragment>",
+      "document_id": "TsPldYMFMoMrn0xE9ttcrCk2nDd",
+      "revision_id": 10
+    }
+  }
+}

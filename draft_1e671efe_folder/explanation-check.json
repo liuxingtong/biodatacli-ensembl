@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "identity": "user",
+  "data": {
+    "document": {
+      "content": "<fragment mode=\"keyword\" keyword=\"关闭降精度|2/14|稀释\"><excerpt top-block-id=\"doxcnaEbvTmsFpXgZJGtuuEzkXb\"><table id=\"doxcnaEbvTmsFpXgZJGtuuEzkXb\"><tbody><tr><td vertical-align=\"top\"><p id=\"doxcnIwv9EXTT39ciqoU3gZB9Rh\">再关闭 BF16 降精度归约</p></td><td vertical-align=\"top\"><p id=\"doxcnG36T8n2IokJJ1c0v0T7o5b\">2/14</p></td><td vertical-align=\"top\"><p id=\"doxcn6Qi4AXrRnH34YWT7Csa5Ig\">只提高归约环节的精度仍不足以通过</p></td></tr></tbody></table></excerpt><p id=\"doxcnBRyhhI3xfeuQIdv1CyjxSf\">“关闭降精度归约”只限制矩阵乘法中累加、归约阶段使用较低精度的方式。模型权重和传入运算的数值仍是 BF16，其他环节仍会产生 BF16 舍入误差，因此这个开关不能提供全链路 FP32 的数值精度。</p><p id=\"doxcnWbWgBkwEl8IKbHoCNg6tXe\">这 14 条的对照已经限定 token 和原子轴尺寸一致，原算子对照也仍有超阈值记录，因此现有证据无法把原因归结为“不同长度 padding 稀释有效信号”，也无法认定 BF16 合批已经没有优化空间。</p></fragment>",
+      "document_id": "TsPldYMFMoMrn0xE9ttcrCk2nDd",
+      "revision_id": 5
+    }
+  }
+}
